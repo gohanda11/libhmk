@@ -51,8 +51,12 @@ typedef union __attribute__((packed)) {
     // Whether 8kHz polling rate is enabled. Only applicable if USB HS is
     // enabled. If disabled, the 1kHz polling rate is used instead.
     bool high_polling_rate_enabled : 1;
+    // Sensing method the stored calibration belongs to (true = EC, false =
+    // Hall effect). Owned by the firmware: a mismatch at boot resets the
+    // calibration, and host writes cannot change it.
+    bool analog_ec : 1;
     // Reserved bits for future use
-    uint16_t reserved : 13;
+    uint16_t reserved : 12;
   };
   uint16_t raw;
 } eeconfig_options_t;
@@ -179,6 +183,13 @@ extern const eeconfig_t *eeconfig;
 
 #if !defined(DEFAULT_CALIBRATION)
 #error "DEFAULT_CALIBRATION is not defined"
+#endif
+
+// Sensing method of this firmware, recorded in `eeconfig_options_t.analog_ec`
+#if defined(ANALOG_EC)
+#define EECONFIG_ANALOG_EC true
+#else
+#define EECONFIG_ANALOG_EC false
 #endif
 
 #if !defined(DEFAULT_OPTIONS)

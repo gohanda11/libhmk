@@ -32,6 +32,11 @@ src_filter = [
 # The soft-SPI driver is only needed when a pointing device is present
 if kb_json.pointing_device is not None and kb_json.pointing_device.enabled:
     src_filter.append("+<hardware/spi_soft.c>")
+# EC keyboards use their own analog driver instead of the raw/mux ADC driver
+if kb_json.analog.type == "ec":
+    src_filter.append(f"-<hardware/{driver_name}/analog.c>")
+else:
+    src_filter.append(f"-<hardware/{driver_name}/analog_ec.c>")
 env.Append(SRC_FILTER=src_filter)
 
 # Build Flags
@@ -209,6 +214,33 @@ if kb_json.split is not None and kb_json.split.enabled:
     # Define per-half macros with padded matrices.
     define_analog_macros(analog_left, "_LEFT", pad_width=max_mux_inputs)
     define_analog_macros(analog_right, "_RIGHT", pad_width=max_mux_inputs)
+elif kb_json.analog.type == "ec":
+    # Electrostatic capacitive matrix (non-split only, see the schema)
+    ec = kb_json.analog.ec
+    build_flags.define("ANALOG_EC")
+    build_flags.define(
+        "EC_OUTPUT_CHANNEL", driver.metadata.adc.to_adc_inputs([ec.output])[0]
+    )
+    ports, pin_nums = driver.metadata.adc.to_gpio_array([ec.discharge])
+    build_flags.define("EC_DISCHARGE_PORT", ports[0])
+    build_flags.define("EC_DISCHARGE_PIN", pin_nums[0])
+    build_flags.define("EC_NUM_ROWS", len(ec.rows))
+    ports, pin_nums = driver.metadata.adc.to_gpio_array(ec.rows)
+    build_flags.define("EC_ROW_PORTS", utils.to_c_array(ports))
+    build_flags.define("EC_ROW_PINS", utils.to_c_array(pin_nums))
+    build_flags.define("EC_NUM_MUX_SELECT_PINS", len(ec.mux_select))
+    ports, pin_nums = driver.metadata.adc.to_gpio_array(ec.mux_select)
+    build_flags.define("EC_MUX_SELECT_PORTS", utils.to_c_array(ports))
+    build_flags.define("EC_MUX_SELECT_PINS", utils.to_c_array(pin_nums))
+    build_flags.define("EC_NUM_MUX_ENABLE", len(ec.mux_enable))
+    if ec.mux_enable:
+        ports, pin_nums = driver.metadata.adc.to_gpio_array(ec.mux_enable)
+        build_flags.define("EC_MUX_ENABLE_PORTS", utils.to_c_array(ports))
+        build_flags.define("EC_MUX_ENABLE_PINS", utils.to_c_array(pin_nums))
+    build_flags.define("EC_NUM_COLS", len(ec.matrix[0]))
+    build_flags.define("EC_KEY_MATRIX", utils.to_c_array(ec.matrix))
+    build_flags.define("EC_DISCHARGE_US", ec.discharge_us)
+    build_flags.define("EC_CHARGE_US", ec.charge_us)
 else:
     # Generate the base analog macros used by non-split keyboards.
     define_analog_macros(kb_json.analog)

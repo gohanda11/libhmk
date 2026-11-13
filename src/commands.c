@@ -420,7 +420,11 @@ static void command_process(void) {
     break;
   }
   case COMMAND_SET_OPTIONS: {
-    success = EECONFIG_WRITE(options, &in->options);
+    // The sensing-method bit belongs to the firmware; keep it so a host that
+    // does not know the bit cannot trigger a calibration reset on next boot.
+    eeconfig_options_t new_options = in->options;
+    new_options.analog_ec = eeconfig->options.analog_ec;
+    success = EECONFIG_WRITE(options, &new_options);
     break;
   }
   case COMMAND_RESET_PROFILE: {

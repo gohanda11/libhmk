@@ -113,10 +113,27 @@ void eeconfig_init(void) {
   for (uint32_t i = 0; i < NUM_KEYS; i++)
     default_profile.actuation_map[i].actuation_point = DEFAULT_ACTUATION_POINT;
 
+  // A fresh configuration records the sensing method of this firmware
+  default_options.analog_ec = EECONFIG_ANALOG_EC;
+
   eeconfig = (const eeconfig_t *)wl_cache;
   if (!wear_leveling_has_valid_consolidated() ||
       (!eeconfig_is_latest_version() && !migration_try_migrate()))
     eeconfig_reset();
+
+  // The calibration only makes sense for the sensing method it was taken with.
+  // If a controller moves between a Hall effect and an EC board with the same
+  // key count (so the configuration is otherwise kept), start over from the
+  // default calibration instead of reusing the other method's values.
+  if (eeconfig->options.analog_ec != EECONFIG_ANALOG_EC) {
+    uint16_t bottom_out_threshold[NUM_KEYS] = {0};
+    eeconfig_options_t options = eeconfig->options;
+
+    options.analog_ec = EECONFIG_ANALOG_EC;
+    EECONFIG_WRITE(calibration, &default_calibration);
+    EECONFIG_WRITE(bottom_out_threshold, bottom_out_threshold);
+    EECONFIG_WRITE(options, &options);
+  }
 
   // Repair a corrupted pointing configuration so that every consumer observes
   // valid values. layout_init() reads it before pointing_device_init() runs,

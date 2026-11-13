@@ -91,6 +91,14 @@ def collect_analog_pins(analog):
             for pin in analog.raw.input
             if isinstance(pin, str)
         ]
+    ec = getattr(analog, "ec", None)
+    if ec is not None:
+        if isinstance(ec.output, str):
+            pins.append((ec.output, "EC output ADC pin"))
+        pins.append((ec.discharge, "EC discharge pin"))
+        pins += [(pin, "EC row pin") for pin in ec.rows]
+        pins += [(pin, "EC mux select pin") for pin in ec.mux_select]
+        pins += [(pin, "EC mux enable pin") for pin in ec.mux_enable]
     return pins
 
 
@@ -197,6 +205,18 @@ if split_enabled:
             pins += collect_pointing_device_pins(pd)
         validate_unique_pins(pins, f"split {side} half")
 else:
+    if kb_json.analog.type == "ec":
+        # The EC driver is only implemented for the AT32F405 so far.
+        if kb_json.hardware.driver != "at32f405xx":
+            raise ValueError(
+                f'analog.type "ec" is not supported by driver {kb_json.hardware.driver}'
+            )
+        validate_mux_matrix(
+            kb_json.analog.ec.matrix,
+            kb.num_keys,
+            {key + 1 for key in layout_keys},
+            "analog.ec",
+        )
     if kb_json.analog.mux is not None:
         validate_mux_matrix(
             kb_json.analog.mux.matrix,
