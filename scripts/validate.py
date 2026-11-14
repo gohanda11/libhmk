@@ -146,6 +146,12 @@ pd_enabled = pd is not None and pd.enabled
 # when layout options leave gaps in the key numbering (e.g. he60-flexcut).
 layout_keys = {key.key for row in kb_json.layout.keymap for key in row}
 
+# The EC driver is only implemented for the AT32F405 so far.
+if kb_json.analog.type == "ec" and kb_json.hardware.driver != "at32f405xx":
+    raise ValueError(
+        f'analog.type "ec" is not supported by driver {kb_json.hardware.driver}'
+    )
+
 if split_enabled:
     # The key ranges of both halves must cover 0..num_keys without gaps or
     # overlaps, so the per-half key counts must add up to the total.
@@ -196,6 +202,17 @@ if split_enabled:
                 required if analog.raw is None else None,
                 f"split {side} half",
             )
+        if analog.ec is not None:
+            validate_mux_matrix(
+                analog.ec.matrix,
+                num_half_keys,
+                {
+                    key - offset + 1
+                    for key in layout_keys
+                    if offset <= key < offset + num_half_keys
+                },
+                f"split {side} half analog.ec",
+            )
         pins = collect_analog_pins(analog)
         pins.append((split.uart_tx_pin, "split UART TX pin"))
         pins.append((split.uart_rx_pin, "split UART RX pin"))
@@ -206,11 +223,6 @@ if split_enabled:
         validate_unique_pins(pins, f"split {side} half")
 else:
     if kb_json.analog.type == "ec":
-        # The EC driver is only implemented for the AT32F405 so far.
-        if kb_json.hardware.driver != "at32f405xx":
-            raise ValueError(
-                f'analog.type "ec" is not supported by driver {kb_json.hardware.driver}'
-            )
         validate_mux_matrix(
             kb_json.analog.ec.matrix,
             kb.num_keys,

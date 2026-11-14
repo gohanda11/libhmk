@@ -177,6 +177,7 @@ class KeyboardLayout(StrictBaseModel):
 class KeyboardSplitAnalog(StrictBaseModel):
     raw: KeyboardAnalogRaw | None = None
     mux: KeyboardAnalogMux | None = None
+    ec: KeyboardAnalogEC | None = None
 
 
 # Split Keyboard Configuration
@@ -313,24 +314,35 @@ class Keyboard(StrictBaseModel):
     @model_validator(mode="after")
     def check_analog_config(self) -> "Keyboard":
         split_enabled = self.split is not None and self.split.enabled
+        halves = (
+            (
+                ("left", self.split.analog_left or self.analog),
+                ("right", self.split.analog_right or self.analog),
+            )
+            if split_enabled
+            else (("keyboard", self.analog),)
+        )
         if self.analog.type == "ec":
-            if self.analog.ec is None:
-                raise ValueError('analog.ec is required when analog.type is "ec"')
-            if self.analog.raw is not None or self.analog.mux is not None:
-                raise ValueError(
-                    'analog.raw and analog.mux cannot be used when analog.type is "ec"'
-                )
             if self.analog.invert_adc:
                 raise ValueError(
                     'analog.invert_adc must be false when analog.type is "ec"'
                 )
-            if split_enabled:
-                raise ValueError(
-                    'analog.type "ec" does not support split keyboards yet'
-                )
+            # Each half (or the whole keyboard) needs its own EC configuration
+            # and no raw/mux inputs; split halves may fall back to analog.ec.
+            for name, analog in halves + (("analog", self.analog),):
+                if analog.raw is not None or analog.mux is not None:
+                    raise ValueError(
+                        f'raw and mux inputs cannot be used when analog.type is "ec" ({name})'
+                    )
+            for name, analog in halves:
+                if analog.ec is None:
+                    raise ValueError(
+                        f'analog.ec is required when analog.type is "ec" ({name})'
+                    )
             return self
-        if self.analog.ec is not None:
-            raise ValueError('analog.ec requires analog.type "ec"')
+        for name, analog in halves + (("analog", self.analog),):
+            if analog.ec is not None:
+                raise ValueError(f'analog.ec requires analog.type "ec" ({name})')
         if not split_enabled:
             # Non-split keyboards read the top-level analog section, so it
             # must define at least one ADC input source.
