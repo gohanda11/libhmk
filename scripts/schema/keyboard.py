@@ -82,8 +82,47 @@ class KeyboardAnalogMux(StrictBaseModel):
     matrix: list[list[NonNegativeInt]]
 
 
+# Electrostatic capacitive (EC) matrix configuration. One sense amplifier
+# output is sampled while each row is stepped and each column is selected
+# through analog multiplexers (see `src/hardware/at32f405xx/analog_ec.c`).
+class KeyboardAnalogEC(StrictBaseModel):
+    # ADC input connected to the sense amplifier output. If a string is provided, it is used as the GPIO pin name
+    output: NonNegativeInt | str
+    # GPIO pin that discharges the sense node (open-drain, low = discharge)
+    discharge: str
+    # GPIO pins driving the matrix rows (push-pull, high = charge)
+    rows: list[str] = Field(min_length=1)
+    # GPIO pins selecting the multiplexer channel
+    mux_select: list[str] = Field(min_length=1, max_length=4)
+    # Active-low enable pin of each multiplexer. Empty if a single multiplexer is always enabled.
+    mux_enable: list[str] = []
+    # matrix[row][column] is the 1-based key index (0 = not connected), where
+    # column = multiplexer * 2^len(mux_select) + channel
+    matrix: list[list[NonNegativeInt]]
+    # Time in microseconds to discharge the sense node and settle the multiplexer
+    discharge_us: int = Field(default=10, ge=1, le=1000)
+    # Time in microseconds between stepping the row and sampling the output
+    charge_us: int = Field(default=2, ge=0, le=100)
+
+    @model_validator(mode="after")
+    def check_matrix_shape(self) -> "KeyboardAnalogEC":
+        columns = (1 << len(self.mux_select)) * max(1, len(self.mux_enable))
+        if len(self.matrix) != len(self.rows):
+            raise ValueError(
+                f"analog.ec.matrix has {len(self.matrix)} rows, but analog.ec.rows has {len(self.rows)} pins"
+            )
+        for i, row in enumerate(self.matrix):
+            if len(row) != columns:
+                raise ValueError(
+                    f"analog.ec.matrix row {i} has {len(row)} columns, expected {columns}"
+                )
+        return self
+
+
 # Analog Configuration
 class KeyboardAnalog(StrictBaseModel):
+    # Sensing method: "hall" reads raw/mux ADC inputs, "ec" scans an electrostatic capacitive matrix
+    type: Literal["hall", "ec"] = "hall"
     # ADC resolution for this keyboard. A higher value means higher accuracy but slower matrix scans. Default to the maximum resolution supported by the MCU if not provided.
     adc_resolution: PositiveInt | None = None
     # Set to true if the ADC value is inversely proportional to the travel distance of the keys
@@ -92,6 +131,7 @@ class KeyboardAnalog(StrictBaseModel):
     delay: int | None = None
     raw: KeyboardAnalogRaw | None = None
     mux: KeyboardAnalogMux | None = None
+    ec: KeyboardAnalogEC | None = None
 
 
 # Calibration Configuration
@@ -137,6 +177,7 @@ class KeyboardLayout(StrictBaseModel):
 class KeyboardSplitAnalog(StrictBaseModel):
     raw: KeyboardAnalogRaw | None = None
     mux: KeyboardAnalogMux | None = None
+    ec: KeyboardAnalogEC | None = None
 
 
 # Split Keyboard Configuration
@@ -273,6 +314,35 @@ class Keyboard(StrictBaseModel):
     @model_validator(mode="after")
     def check_analog_config(self) -> "Keyboard":
         split_enabled = self.split is not None and self.split.enabled
+        halves = (
+            (
+                ("left", self.split.analog_left or self.analog),
+                ("right", self.split.analog_right or self.analog),
+            )
+            if split_enabled
+            else (("keyboard", self.analog),)
+        )
+        if self.analog.type == "ec":
+            if self.analog.invert_adc:
+                raise ValueError(
+                    'analog.invert_adc must be false when analog.type is "ec"'
+                )
+            # Each half (or the whole keyboard) needs its own EC configuration
+            # and no raw/mux inputs; split halves may fall back to analog.ec.
+            for name, analog in halves + (("analog", self.analog),):
+                if analog.raw is not None or analog.mux is not None:
+                    raise ValueError(
+                        f'raw and mux inputs cannot be used when analog.type is "ec" ({name})'
+                    )
+            for name, analog in halves:
+                if analog.ec is None:
+                    raise ValueError(
+                        f'analog.ec is required when analog.type is "ec" ({name})'
+                    )
+            return self
+        for name, analog in halves + (("analog", self.analog),):
+            if analog.ec is not None:
+                raise ValueError(f'analog.ec requires analog.type "ec" ({name})')
         if not split_enabled:
             # Non-split keyboards read the top-level analog section, so it
             # must define at least one ADC input source.

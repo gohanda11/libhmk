@@ -88,7 +88,10 @@ _Static_assert((F_CPU / 1000000) * ADC_SAMPLE_DELAY < 65536,
 #endif
 #endif
 
-#if !(0 < (ADC_NUM_MUX_INPUTS + ADC_NUM_RAW_INPUTS) &&                         \
+// EC keyboards (analog.type = "ec") sample one amplifier output through their
+// own row/multiplexer tables instead of raw or mux ADC inputs.
+#if !defined(ANALOG_EC) &&                                                     \
+    !(0 < (ADC_NUM_MUX_INPUTS + ADC_NUM_RAW_INPUTS) &&                         \
       (ADC_NUM_MUX_INPUTS + ADC_NUM_RAW_INPUTS) <= ADC_NUM_CHANNELS)
 #error "Invalid number of ADC inputs"
 #endif

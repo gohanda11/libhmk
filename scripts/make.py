@@ -32,6 +32,11 @@ src_filter = [
 # The soft-SPI driver is only needed when a pointing device is present
 if kb_json.pointing_device is not None and kb_json.pointing_device.enabled:
     src_filter.append("+<hardware/spi_soft.c>")
+# EC keyboards use their own analog driver instead of the raw/mux ADC driver
+if kb_json.analog.type == "ec":
+    src_filter.append(f"-<hardware/{driver_name}/analog.c>")
+else:
+    src_filter.append(f"-<hardware/{driver_name}/analog_ec.c>")
 env.Append(SRC_FILTER=src_filter)
 
 # Build Flags
@@ -125,7 +130,71 @@ def define_analog_macros(analog, suffix="", pad_width=None):
         )
 
 
-if kb_json.split is not None and kb_json.split.enabled:
+def ec_config(ec, max_rows, max_cols, max_select, max_enable):
+    """C initializer for `ec_config_t` (see `src/hardware/at32f405xx/analog_ec.c`)."""
+
+    def pins(names, width):
+        ports, pin_nums = driver.metadata.adc.to_gpio_array(names) if names else ([], [])
+        return (
+            utils.to_c_array(ports + ["0"] * (width - len(ports))),
+            utils.to_c_array(pin_nums + ["0"] * (width - len(pin_nums))),
+        )
+
+    discharge_port, discharge_pin = driver.metadata.adc.to_gpio_array([ec.discharge])
+    row_ports, row_pins = pins(ec.rows, max_rows)
+    select_ports, select_pins = pins(ec.mux_select, max_select)
+    enable_ports, enable_pins = pins(ec.mux_enable, max_enable)
+    matrix = [row + [0] * (max_cols - len(row)) for row in ec.matrix]
+    matrix += [[0] * max_cols for _ in range(max_rows - len(matrix))]
+    fields = {
+        "output_channel": driver.metadata.adc.to_adc_inputs([ec.output])[0],
+        "discharge_port": discharge_port[0],
+        "discharge_pin": discharge_pin[0],
+        "num_rows": len(ec.rows),
+        "row_ports": row_ports,
+        "row_pins": row_pins,
+        "num_mux_select": len(ec.mux_select),
+        "mux_select_ports": select_ports,
+        "mux_select_pins": select_pins,
+        "num_mux_enable": len(ec.mux_enable),
+        "mux_enable_ports": enable_ports,
+        "mux_enable_pins": enable_pins,
+        "num_cols": len(ec.matrix[0]),
+        "matrix": utils.to_c_array(matrix),
+        "discharge_us": ec.discharge_us,
+        "charge_us": ec.charge_us,
+    }
+    return utils.to_c_struct(fields)
+
+
+if kb_json.analog.type == "ec":
+    # Electrostatic capacitive matrix. Each half of a split keyboard has its
+    # own configuration; one binary carries both and picks one at runtime.
+    split_enabled = kb_json.split is not None and kb_json.split.enabled
+    if split_enabled:
+        split = kb_json.split
+        halves = [
+            (split.analog_left or kb_json.analog).ec,
+            (split.analog_right or kb_json.analog).ec,
+        ]
+    else:
+        halves = [kb_json.analog.ec]
+    max_rows = max(len(ec.rows) for ec in halves)
+    max_cols = max(len(ec.matrix[0]) for ec in halves)
+    max_select = max(len(ec.mux_select) for ec in halves)
+    max_enable = max(1, max(len(ec.mux_enable) for ec in halves))
+    build_flags.define("ANALOG_EC")
+    build_flags.define("EC_MAX_ROWS", max_rows)
+    build_flags.define("EC_MAX_COLS", max_cols)
+    build_flags.define("EC_MAX_MUX_SELECT", max_select)
+    build_flags.define("EC_MAX_MUX_ENABLE", max_enable)
+    sizes = (max_rows, max_cols, max_select, max_enable)
+    if split_enabled:
+        build_flags.define("EC_CONFIG_LEFT", ec_config(halves[0], *sizes))
+        build_flags.define("EC_CONFIG_RIGHT", ec_config(halves[1], *sizes))
+    else:
+        build_flags.define("EC_CONFIG", ec_config(halves[0], *sizes))
+elif kb_json.split is not None and kb_json.split.enabled:
     split = kb_json.split
     analog_left = split.analog_left if split.analog_left is not None else kb_json.analog
     analog_right = (
